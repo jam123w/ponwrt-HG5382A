@@ -198,6 +198,23 @@ jobs:
           grep -m1 '^PKG_VERSION:=' package/luci-theme-7dollar/Makefile
           ls package/luci-theme-7dollar/htdocs/luci-static/ 2>/dev/null || true
 
+      - name: Add OpenAppFilter (oaf)
+        run: |
+          set -euo pipefail
+          # OAF = 内核模块 oaf.ko + 守护进程 appfilter(oafd) + LuCI 界面 luci-app-oaf
+          # 内核模块必须与本固件内核同源编译：外部 SDK 编出的 ko 会因
+          #   ".gnu.linkonce.this_module section size must match the kernel's built struct module size"
+          # 而 insmod 失败（内核配置差异导致 struct module 布局不同），所以这里随固件一起编
+          rm -rf package/OpenAppFilter
+          git clone --depth 1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
+          for d in oaf open-app-filter luci-app-oaf; do
+            test -f "package/OpenAppFilter/${d}/Makefile" || { echo "::error::OpenAppFilter/${d}/Makefile missing after clone"; exit 1; }
+          done
+          # appfilter 运行时依赖的库在此固件里应已具备；libcurl 在 feeds/packages，若被剔则 defconfig 会提示
+          grep -m1 '^PKG_NAME:=' package/OpenAppFilter/open-app-filter/Makefile
+          grep -m1 '^PKG_VERSION:=' package/OpenAppFilter/open-app-filter/Makefile
+          grep -m1 '^PKG_NAME:=' package/OpenAppFilter/luci-app-oaf/Makefile
+
       - name: Restore compiler ccache
         if: (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存'
         uses: actions/cache/restore@v4
@@ -303,12 +320,29 @@ jobs:
           # 内置 7Dollar 主题（源码在上一 step 克隆到 package/）
           printf 'CONFIG_PACKAGE_luci-theme-7dollar=y\n' >> .config
 
+          # 内置 OpenAppFilter 三件套（源码在 Add OpenAppFilter step 克隆到 package/）
+          #   kmod-oaf 内核模块 / appfilter 守护进程(oafd) / luci-app-oaf 界面
+          #   三者缺一不可：只有 kmod 不会产生任何可见功能
+          printf 'CONFIG_PACKAGE_kmod-oaf=y\nCONFIG_PACKAGE_appfilter=y\nCONFIG_PACKAGE_luci-app-oaf=y\n' >> .config
+
           if [ "${{ github.event.inputs.cache_mode || '使用缓存' }}" != "不使用缓存" ]; then
             sed -i '/^CONFIG_DEVEL=/d; /^CONFIG_CCACHE=/d' .config
             printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
           fi
 
           make defconfig
+
+          # OAF 校验：luci-app-oaf 的 Makefile 经 $(TOPDIR)/feeds/luci/luci.mk 定义包，
+          # 一旦 buildroot 扫描漏掉它，三件套就只进两个（模块装了也没有界面），故显式拦截
+          echo "=== OAF packages ==="
+          for p in kmod-oaf appfilter luci-app-oaf; do
+            if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
+              echo "  OK   ${p}"
+            else
+              echo "::error::${p} 未启用（package/OpenAppFilter 未被 buildroot 扫描到）"
+              exit 1
+            fi
+          done
 
           # 校验：最终只应保留 HG5382A 一个设备
           echo "=== Selected target devices ==="
@@ -479,5 +513,6 @@ jobs:
             - 移除 ttyd 网页终端（上游 1.7.7 与 libwebsockets 5.1 不兼容），运维统一走 SSH（dropbear 内置）
             - LuCI 仅保留简体中文（`zh_Hans` / `-zh-cn`）
             - 主题：内置 `7Dollar`（itsmaiGe/luci-theme-7dollar）并设为默认，保留 `Argon` 可切换；移除 `footstrap` 与 `bootstrap`
+            - 内置 `OpenAppFilter`（destan19/OpenAppFilter）三件套：`kmod-oaf` 内核模块 + `appfilter`(oafd) 守护进程 + `luci-app-oaf` 界面，与内核同源编译
             - 内核保留 `DEBUG_INFO`，关闭 BTF / BPF_EVENTS
           files: output/*
