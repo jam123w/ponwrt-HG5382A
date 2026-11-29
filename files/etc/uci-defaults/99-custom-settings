@@ -53,37 +53,23 @@ for iface in default_radio0 default_radio1; do
 done
 uci -q commit wireless 2>/dev/null || true
 
-# 1.3 预置单线复用异 VLAN IPTV 桥接与端口隔离 (pon0.45 IGMP 上行 + pon0.50 组播下行)
-if [ -z "$(uci -q get network.iptv)" ]; then
-    uci -q batch <<'UCIEOF'
-set network.pon0_45=bridge-port
-set network.pon0_45.device='pon0.45'
-set network.pon0_45.isolate='1'
-
-set network.pon0_50=bridge-port
-set network.pon0_50.device='pon0.50'
-set network.pon0_50.isolate='1'
-set network.pon0_50.learning='0'
-
-set network.br_iptv=device
-set network.br_iptv.name='br-iptv'
-set network.br_iptv.type='bridge'
-set network.br_iptv.igmp_snooping='0'
-add_list network.br_iptv.ports='pon0.45'
-add_list network.br_iptv.ports='pon0.50'
-
-set network.iptv=interface
-set network.iptv.proto='static'
-set network.iptv.device='br-iptv'
-set network.iptv.ipaddr='169.254.50.2'
-set network.iptv.netmask='255.255.255.0'
-set network.iptv.defaultroute='0'
-set network.iptv.peerdns='0'
-set network.iptv.delegate='0'
-commit network
-UCIEOF
-fi
-
+# 1.3 IPTV 桥不再预置任何运营商 VLAN
+#
+#     历史版本此处硬编码了 pon0.45（IGMP）/ pon0.50（组播）单线复用方案，并试图用
+#     `config bridge-port` 关闭组播口 MAC 学习。两个前提都不成立：
+#       · netifd 未实现 `config bridge-port` 节类型，整节被静默忽略（已实测）；
+#       · 45/50 只对应个别省份的组播/IGMP VLAN，与其它省份（如四川 102/3900）冲突。
+#     因此这里改为不预置 VLAN，由用户在 LuCI / luci-app-iptv 里按本地运营商参数配置。
+#
+#     ⚠ 关闭组播口 MAC 学习的正确写法（netifd 原生支持，写在成员设备的 device 节上）：
+#         config device 'xxx_multicast_vlan'
+#             option type '8021q'
+#             option ifname 'pon0'
+#             option vid '3900'
+#             option name 'ct-iptv-mc'
+#             option learning '0'    # 挂入网桥时自动下发 brport/learning=0
+#             option isolate '1'     # 可选：端口隔离
+#
 if [ -z "$(uci -q get firewall.iptv)" ]; then
     uci -q batch <<'UCIEOF'
 set firewall.iptv=zone
