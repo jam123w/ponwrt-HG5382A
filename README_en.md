@@ -29,7 +29,7 @@ The table below details the technical generational gap between our enhanced PonW
 | **NNdroid OLT Anti-Disconnection** | ❌ Missing laser settling, premature `SYS_TX_READY` causes OLT kicks; strict OLTs throw `reason=0x01` | ✅ **EN7572 8-sample laser settling lock**; Web LOID padding selector; real-time hex wire bytes inspection, **100% stable cold start** |
 | **QWRT 16MB Network Buffers** | ⚠️ Default 2MB buffers, small queue depth; burst BT/multi-task traffic causes switch CDM queue drops | ✅ **Aligned with QWRT 16MB (`16777216`) TCP/UDP buffers**, queue depth expanded to 16384, **completely eliminates CDM packet drops** |
 | **LAN Broadcast NOTRACK** | ❌ UPnP SSDP and Windows WSD floods tracked in conntrack, causing high lookup overhead | ✅ **Pre-configured SSDP (`239.255.255.250:1900`) & WSD (`3702`) full-stack `NOTRACK`**, stopping broadcast storms from polluting conntrack |
-| **Out-of-the-box br-iptv Proxy** | ❌ No pre-built bridge, manual setup needed; legacy udpxy prone to L2 echo loops | ✅ **Pre-configured isolated bridge `br-iptv` (`isolate=1, learning=0`)** + `rtp2httpd` 4022 zero-copy proxy & Web player, **instant playback across all devices** |
+| **Out-of-the-box br-iptv Proxy** | ❌ No pre-built proxy, manual build needed; legacy udpxy prone to L2 echo loops | ✅ **`rtp2httpd` on port 4022, zero-copy, with Web player**; the IPTV bridge and VLANs are no longer hardcoded — configure them per local carrier in LuCI / `luci-app-iptv`, with `learning=0` applied natively by netifd on member devices, **instant playback across all devices** |
 | **Dual-Stack Hardware Offload (PPE)** | ⚠️ Missing bridge offload patch leaves downlink offload at 17%; IPv6 PPPoE drops packets forcing users to disable HW acceleration | ✅ **Exclusive Patches 931/932 fix AN7581 PPE & bridge slave offload**: IPv4+IPv6 dual-stack 100% hardware direct routing, **gigabit wire-speed CPU ~4%, downlink offload rate up to 90%+** |
 | **Pure Cryptographic Pipeline** | ⚠️ Retains SafeXcel / EIP-93 coprocessor, causing Crypto API priority inversion and DMA penalties | ✅ **Completely eliminated `kmod-crypto-hw-eip93`**, unleashing 4-core 1.2GHz ARMv8 NEON vector compute, **WireGuard/Sing-Box lower jitter & higher throughput** |
 | **Sing-Box Native NFQUEUE & Honk eBPF** | ❌ Missing `kmod-nft-queue` and `kmod-veth` drivers, crashing transparent proxy; relies on fragile scripts | ✅ **Native `kmod-veth`, NFQUEUE kernel drivers + latest `sing-box 1.15.0-alpha.13` & `honk 0.1.0-beta.6`**, **native TUN zero-copy & eBPF dual-engine gateway** |
@@ -103,17 +103,21 @@ When both ports and the STB LAN port are bridged into a single bridge (`br-iptv`
 ```
 
 1. **Lock 1: Hard Disabled MAC Learning on Multicast Ports (`learning='0'`)**:
-   In `br-iptv` bridge and port configurations, MAC learning is permanently disabled on multicast ports:
+   netifd natively supports per-port `learning` / `isolate`, but the option must live on the **member device's own `config device` section**.
+   (Note: `config bridge-port` is not a section type netifd implements — it is silently ignored, do not use it.)
    ```uci
-   set network.luci_iptv_mc_port=bridge-port
-   set network.luci_iptv_mc_port.device='ct-iptv-mc'
-   set network.luci_iptv_mc_port.learning='0'
-   set network.luci_iptv_mc_port.isolate='1'
+   config device 'xxx_multicast_vlan'
+       option type '8021q'
+       option ifname 'pon0'
+       option vid '3900'
+       option name 'ct-iptv-mc'
+       option learning '0'    # applied as brport/learning=0 right after enslaving
+       option isolate '1'     # optional port isolation
    ```
-   Reinforced at runtime via kernel sysfs and `bridge link`:
+   netifd writes `brport/learning` immediately after `SIOCBRADDIF` succeeds, so it holds across boot and `network reload` with no helper script.
+   Runtime check (should print `0`):
    ```bash
-   bridge link set dev ct-iptv-mc learning off
-   echo 0 > /sys/class/net/br-iptv/brif/ct-iptv-mc/learning
+   cat /sys/class/net/ct-iptv-mc/brport/learning
    ```
 2. **Lock 2: Dynamic BNG MAC Discovery & Static FDB Pinning**:
    On network boot, the runtime script probes the legitimate BNG gateway MAC from `ct-iptv-svc` and permanently anchors it in the bridge FDB:
@@ -185,7 +189,7 @@ When both ports and the STB LAN port are bridged into a single bridge (`br-iptv`
 
 ### 6. 📺 Plug-and-Play `br-iptv` Asymmetric VLAN Bridge + `rtp2httpd` (4022)
 
-* **Asymmetric VLAN Bridge (`br-iptv`)**: Pre-bridges `pon0.45` (IGMP upstream) and `pon0.50` (multicast downstream) with `isolate='1'` and `learning='0'`, preventing L2 reflection loops.
+* **Asymmetric VLAN Bridge (`br-iptv`)**: no VLANs are pre-configured any more (`pon0.45`/`pon0.50` only fit one province's single-line-reuse layout); add your carrier's service port (e.g. 102) and multicast port (e.g. 3900) to `br-iptv` via LuCI / `luci-app-iptv`. Member devices carry `learning='0'` as a native netifd `config device` option, applied when enslaved, preventing L2 reflection loops while keeping both directions alive.
 * **High-Performance C Multicast Proxy (`rtp2httpd`)**:
   - Listens on bare port `'4022'` dual-stack (IPv4 & IPv6);
   - 4 `SO_REUSEPORT` multi-core workers, 16384 zero-copy buffers, and 2MB UDP `rcvbuf`;
@@ -455,3 +459,5 @@ This project builds upon the pioneering efforts of the open-source community:
 - **[rchen14b/luci-app-airoha-npu](https://github.com/rchen14b/luci-app-airoha-npu)**: Airoha AN7581 8-core NPU & PPE telemetry dashboard.
 - **[VizzleTF/luci-theme-footstrap](https://github.com/VizzleTF/luci-theme-footstrap)**: Modern responsive theme for PonWrt.
 - **[oenhu](https://github.com/oenhu)**: For PR #116 preventing redundant DHCPv6 `wan6` interfaces on DHCP networks.
+
+> （注：部分内容由豆包 AI 生成）
