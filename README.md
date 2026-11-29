@@ -59,7 +59,7 @@
 | **NNdroid OLT 局端防掉线** | ❌ 缺激光冷机防抖，偶发误报 `SYS_TX_READY` 被局端秒踢；华为等 OLT 报 `reason=0x01` 难以定位 | ✅ **集成 EN7572 激光冷启动 8 次采样闭锁保护**；支持 Web 自由切换 LOID 补零；状态页直显 16 进制报文，**冷启动 100% 稳出光** |
 | **QWRT 16MB 网络缓冲** | ⚠️ 内核默认 2MB 缓冲，队列深度低，高并发 BT/多任务时交换芯片 CDM 队列易溢出丢包 | ✅ **对齐 QWRT 16MB (`16777216`) TCP/UDP 核心缓冲**，队列深度扩至 16384，内存防碎片，**彻底消除 CDM 突发溢出丢包** |
 | **广播免跟踪 (NOTRACK)** | ❌ UPnP SSDP 与 Windows WSD 广播泛滥进入 conntrack 状态表，导致查表开销剧增与队列膨胀 | ✅ **预置 SSDP (`239.255.255.250:1900`) 与 WSD (`3702`) 全链路 `NOTRACK` 规则**，阻断局域网广播风暴污染连接跟踪表 |
-| **开箱即用 br-iptv 代理** | ❌ 无预置网桥与代理，需自行抓包建桥；旧版单栈 udpxy 易引发二层组播环路反射与端口占用 | ✅ **预置隔离网桥 `br-iptv`（`isolate=1, learning=0`）**，集成 `rtp2httpd` 端口 4022 多核并发零拷贝，附带 Web 播放器，**全屋网页秒开** |
+| **开箱即用 br-iptv 代理** | ❌ 无预置代理，需自行编译；旧版单栈 udpxy 易引发二层组播环路反射与端口占用 | ✅ **集成 `rtp2httpd` 端口 4022 多核并发零拷贝 + Web 播放器**；IPTV 桥与 VLAN 不再硬编码，按本地运营商参数在 LuCI / `luci-app-iptv` 配置，成员设备 `learning=0` 由 netifd 原生下发，**全屋网页秒开** |
 | **双栈硬件流卸载 (PPE)** | ⚠️ 常见固件缺少网桥卸载补丁导致下行卸载率仅 17%；IPv6 PPPoE 严重丢包卡死，迫使用户关闭加速 | ✅ **独家补丁 931/932 修复 AN7581 PPE 缺陷与网桥从端口卸载**：实现 IPv4+IPv6 双栈 100% 直转，**千兆满速 CPU 仅 ~4%，下行硬件卸载率飙升至 90%+** |
 | **纯净硬件加解密优化** | ⚠️ 保留 SafeXcel / EIP-93 协处理器驱动，诱发 Crypto API 优先级霸凌、DMA 性能倒挂与锁争用 | ✅ **彻底剔除 `kmod-crypto-hw-eip93` 负优化**，释放 4 核 1.2GHz ARMv8 NEON 向量直算，**小包 DMA 刷脏归零，WireGuard/Sing-Box 吞吐更稳** |
 | **FullCone 2 与硬件流卸载** | ❌ 传统 FullCone 补丁与 PPE 硬件流表严重冲突丢包；游戏主机仅 NAT3 / NAT2，联机易断流 | ✅ **全链路集成 Broadcom FullCone 2**：完美兼容 PPE 硬件加速，游戏主机 / P2P 稳达 **NAT1 (Full Cone)** |
@@ -135,17 +135,21 @@
 
 本项目研发了 **双重锁定根治体系**：
 1. **第一重锁：组播口物理级阻断学习 (`learning='0'`)**：
-   在网桥与接口配置中，对组播端口（如 `ct-iptv-mc` / `pon0.50`）与 IGMP 端口永久关闭 MAC 学习：
+   netifd 原生支持桥端口的 `learning` / `isolate`，但选项必须写在**成员设备自身的 `config device` 节**上。
+   （注意：`config bridge-port` 这种节类型在 netifd 中并不存在，写上也会被静默忽略，勿用。）
    ```uci
-   set network.luci_iptv_mc_port=bridge-port
-   set network.luci_iptv_mc_port.device='ct-iptv-mc'
-   set network.luci_iptv_mc_port.learning='0'
-   set network.luci_iptv_mc_port.isolate='1'
+   config device 'xxx_multicast_vlan'
+       option type '8021q'
+       option ifname 'pon0'
+       option vid '3900'
+       option name 'ct-iptv-mc'
+       option learning '0'    # 关闭 MAC 学习，挂入网桥时自动下发 brport/learning=0
+       option isolate '1'     # 可选：端口隔离
    ```
-   并在运行时通过内核 Sysfs 与 `bridge link` 双重强化：
+   netifd 在 `SIOCBRADDIF` 成功后立即写 `brport/learning`，因此**开机与 `network reload` 都自动生效**，无需任何守护脚本。
+   运行时复核（输出应为 `0`）：
    ```bash
-   bridge link set dev ct-iptv-mc learning off
-   echo 0 > /sys/class/net/br-iptv/brif/ct-iptv-mc/learning
+   cat /sys/class/net/ct-iptv-mc/brport/learning
    ```
    彻底切断组播流量污染网桥 FDB 转发表的物理链路。
 2. **第二重锁：上游 BNG 网关 MAC 动态探测与静态固化 (Static FDB Pinning)**：
@@ -219,7 +223,7 @@
 
 ### 6. 📺 开箱即用 br-iptv 异 VLAN 端口隔离桥接与 rtp2httpd (4022) 双栈组播转单播
 
-* **异 VLAN 隔离网桥 `br-iptv`**：预置 `pon0.45`（IGMP 加组）+ `pon0.50`（组播视频流），启用原生 `bridge-port isolate='1'` 与 `learning='0'`，兼顾双向收发并完全杜绝二层环路反射。
+* **异 VLAN 隔离网桥 `br-iptv`**：不再预置固定 VLAN（45/50 只适用于个别省份的单线复用），由 LuCI / `luci-app-iptv` 按本地运营商参数把业务口（如 102）与组播口（如 3900）加入 `br-iptv`；成员设备统一写 `learning='0'`（netifd 原生 `config device` 选项，挂桥即下发），既保证双向收发又杜绝二层环路反射。
 * **新一代 C 语言代理 `rtp2httpd`**：
   - 纯端口号 `listen='4022'` 监听，同时支持 IPv4/IPv6 双栈；
   - 启用 4 Worker `SO_REUSEPORT` 多核并发、16384 零拷贝缓冲池与 2MB UDP 接收缓存；
