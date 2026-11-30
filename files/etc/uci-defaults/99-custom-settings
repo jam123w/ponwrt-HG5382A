@@ -219,11 +219,14 @@ elif [ -x /usr/sbin/restore-fiberhome-pon.sh ] && [ ! -s /etc/config/pon ] && [ 
     /usr/sbin/restore-fiberhome-pon.sh 2>/dev/null || true
 fi
 
-# 10. CPU 满频 performance (1.2GHz) 调度与轻量化内存释放
+# 10. CPU 调频：ondemand（500MHz~1.2GHz）与轻量化内存释放
+#     实测常流场景下 performance 恒定 1.2GHz、温度 58℃，ondemand 足够且更凉；
+#     内核编入 schedutil 后（见 workflow 的 CONFIG_KERNEL_CPU_FREQ_GOV_SCHEDUTIL），
+#     可在 LuCI 里改选 schedutil 对比。
 if [ -f /etc/config/cpufreq ]; then
     uci -q batch <<'UCIEOF'
 set cpufreq.cpufreq=settings
-set cpufreq.cpufreq.governor0='performance'
+set cpufreq.cpufreq.governor0='ondemand'
 set cpufreq.cpufreq.minfreq0='500000'
 set cpufreq.cpufreq.maxfreq0='1200000'
 set cpufreq.global=settings

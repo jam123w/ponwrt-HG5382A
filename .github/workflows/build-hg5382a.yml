@@ -229,6 +229,12 @@ jobs:
           sed -i -E '/^CONFIG_KERNEL_(DEBUG_INFO|DEBUG_INFO_BTF|DEBUG_INFO_BTF_MODULES|DEBUG_INFO_REDUCED|MODULE_ALLOW_BTF_MISMATCH|BPF_EVENTS)=/d' .config
           printf 'CONFIG_KERNEL_DEBUG_INFO=y\n# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set\n# CONFIG_KERNEL_DEBUG_INFO_BTF is not set\n# CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set\n# CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH is not set\n# CONFIG_KERNEL_BPF_EVENTS is not set\nCONFIG_KERNEL_KPROBES=y\n' >> .config
 
+          # CPU 调速器：补编 schedutil
+          # 原厂内核只编入 ondemand/conservative/powersave/performance，LuCI 下拉里没有
+          # schedutil；这里通过 CONFIG_KERNEL_ 前缀映射成内核 CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+          # （见 include/kernel-defaults.mk 第 119 行的 awk 改写）。
+          printf 'CONFIG_KERNEL_CPU_FREQ_GOV_SCHEDUTIL=y\n' >> .config
+
           # HG5382A 无 Wi-Fi、无 USB 口：剔除无线与 USB 相关包以减小固件体积
           # 注意：ext4/f2fs/macvlan/pciutils/libiwinfo 保留，交由 defconfig 按依赖裁决
           # 剔除清单：注释必须写在这里（变量外部），写进 STRIP_PACKAGES 内会被当作包名分词处理
