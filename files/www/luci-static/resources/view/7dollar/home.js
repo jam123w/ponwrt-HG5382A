@@ -422,6 +422,12 @@ return view.extend({
 		 * counter; the port underneath still sees every frame. So take the larger of the two. */
 		/* The VLAN under PPPoE (pon0.101) is offloaded too, so also look at its base device (pon0). */
 		const base = n => n && String(n).split('.')[0];
+		/* IPTV multicast arrives on pon0 and lands on br-iptv, so that ingress is in pon0's counter too.
+		 * Subtract it, otherwise the WAN rate numbers include whatever the TV box is playing. */
+		const pon = nd[base(w && w.port) || 'pon0'], iptv = nd['br-iptv'];
+		/* The PON driver mirrors that multicast on its tx side too (the same frames get counted again
+		 * when the bridge hands them to the LAN), so the upload figure needs the same subtraction. */
+		if (pon && iptv) { pon.rx = Math.max(0, pon.rx - iptv.rx); pon.tx = Math.max(0, pon.tx - iptv.rx); }
 		const d = w && [ w.device, w.port, base(w.port), base(w.device) ].map(n => n && nd[n]).filter(Boolean)
 			.reduce((a, b) => a ? { rx: Math.max(a.rx, b.rx), tx: Math.max(a.tx, b.tx) } : b, null);
 
