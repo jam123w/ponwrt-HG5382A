@@ -164,9 +164,19 @@ pin_irq() {
 pin_irq "airoha_eth.0" 1
 pin_irq "airoha_eth.4" 2
 
-# 6. 锁定 CPU performance 满频 (1200 MHz)，消除 ondemand 升频滞后
+# 6. 调速器以 /etc/config/cpufreq 为准，不再硬写 performance
+#    早前这里写死 performance，而 rc.local 在 S95done 才跑，晚于 S15cpufreq，
+#    会把服务设好的值覆盖掉（真机实测 scaling_governor=performance、uci=ondemand 即此因）。
+#    配置里的 schedutil 若当前内核没编入，则回落 ondemand，避免卡在性能档。
+GOV=$(uci -q get cpufreq.cpufreq.governor0)
+AV=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors 2>/dev/null)
+[ -z "$GOV" ] && GOV=ondemand
+case " $AV " in
+    *" $GOV "*) ;;
+    *) GOV=ondemand ;;
+esac
 for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-    [ -w "$g" ] && echo performance > "$g" 2>/dev/null || true
+    [ -w "$g" ] && echo "$GOV" > "$g" 2>/dev/null || true
 done
 
 # 7. 调优 PPE 流表硬件加速触发门限（降至 5 pps）
