@@ -70,30 +70,14 @@ uci -q commit wireless 2>/dev/null || true
 #             option learning '0'    # 挂入网桥时自动下发 brport/learning=0
 #             option isolate '1'     # 可选：端口隔离
 #
-if [ -z "$(uci -q get firewall.iptv)" ]; then
-    uci -q batch <<'UCIEOF'
-set firewall.iptv=zone
-set firewall.iptv.name='iptv'
-set firewall.iptv.input='DROP'
-set firewall.iptv.output='ACCEPT'
-set firewall.iptv.forward='DROP'
-add_list firewall.iptv.network='iptv'
-
-set firewall.allow_iptv_igmp=rule
-set firewall.allow_iptv_igmp.name='Allow-IPTV-IGMP'
-set firewall.allow_iptv_igmp.src='iptv'
-set firewall.allow_iptv_igmp.proto='igmp'
-set firewall.allow_iptv_igmp.target='ACCEPT'
-
-set firewall.allow_iptv_mcast=rule
-set firewall.allow_iptv_mcast.name='Allow-IPTV-Multicast'
-set firewall.allow_iptv_mcast.src='iptv'
-set firewall.allow_iptv_mcast.proto='udp'
-set firewall.allow_iptv_mcast.dest_ip='224.0.0.0/4'
-set firewall.allow_iptv_mcast.target='ACCEPT'
-commit firewall
-UCIEOF
-fi
+# 1.4 不再预置 IPTV 专用防火墙 zone
+#
+#     br-iptv 是二层桥：成员间转发走 bridge 层，不经过 fw4 的 inet 表。旧版在此生成的
+#     `iptv` zone（input DROP）与 IGMP / 组播 UDP 放行规则，只有在"路由器自己跑三层、
+#     在专网 VLAN 上取 IP 并跑 igmpproxy"时才有意义。桥接模式（盒子自己在 br-iptv 上
+#     取 IP）下它们是空转的历史残留，故默认不再生成；需要三层模式时在 LuCI 防火墙里
+#     自行添加 zone 与 IGMP / 组播放行规则即可。
+#
 
 # 2. 预置 rtp2httpd 高性能组播/RTSP/FCC 代理参数
 if [ -f /etc/config/rtp2httpd ]; then
@@ -203,7 +187,6 @@ echo 89128960 > /sys/fs/cgroup/services/honk/memory.high 2>/dev/null || true
 [ -d /sys/fs/cgroup/services/honk/honk ] && echo 89128960 > /sys/fs/cgroup/services/honk/honk/memory.high 2>/dev/null || true
 
 tailscale set --accept-routes=false 2>/dev/null || true
-
 exit 0
 RCLOCAL
 
@@ -323,5 +306,4 @@ set firewall.ntp_redirect.target='DNAT'
 commit firewall
 UCIEOF
 fi
-
 exit 0
