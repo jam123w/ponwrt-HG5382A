@@ -307,3 +307,22 @@ commit firewall
 UCIEOF
 fi
 exit 0
+
+# 14. 日志降噪（对应真机实测的四条伪错误）
+#   - crond 记录级别从 7 降到 5：不再把每一次定时任务执行都写成 cron.err
+#   - UPnP 显式设置外网接口，配合 hotplug 99-upnp-wan-up 解决“开机拿不到 WAN 地址”
+#   - DDNS 的两段示例模板（yourhost.example.com / your_username）会导致 procd 报
+#     “instance myddns_ipv4 not found”，直接删除；需要 DDNS 时在 LuCI 里新建即可
+uci -q batch <<'UCIEOF'
+set system.@system[0].cronloglevel='5'
+commit system
+UCIEOF
+if [ -f /etc/config/upnpd ]; then
+    uci -q set upnpd.config.ext_ifname='pppoe-wan'
+    uci -q commit upnpd
+fi
+uci -q delete ddns.myddns_ipv4
+uci -q delete ddns.myddns_ipv6
+uci -q commit ddns
+
+exit 0

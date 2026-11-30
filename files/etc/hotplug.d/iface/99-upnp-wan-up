@@ -1,0 +1,8 @@
+#!/bin/sh
+# WAN 拨号成功后重启 miniupnpd。
+# 开机时 miniupnpd 常常先于 pppoe-wan 起来，拿不到外网地址，
+# 日志里会出现 “Error getting IPv4 address for ext interface . Network is down”，
+# 这里等接口真正 up 再拉一次，取代早期的 5 分钟轮询 guard 脚本。
+[ "$ACTION" = "ifup" ] || exit 0
+[ "$INTERFACE" = "wan" ] || exit 0
+/etc/init.d/miniupnpd restart >/dev/null 2>&1
