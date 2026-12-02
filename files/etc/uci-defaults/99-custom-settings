@@ -12,6 +12,16 @@ if [ -f /etc/init.d/packet_steering ]; then
     /etc/init.d/packet_steering stop 2>/dev/null || true
 fi
 
+# 1.0 IPTV 桥必须关闭 IGMP snooping。
+# br-iptv 没有 IPv4 地址（mcast_querier_addr 恒 0.0.0.0），rtp2httpd 在本机 socket 上做的
+# IGMP 加入不会写进桥的 MDB，开着 snooping 时桥只放行已被机顶盒订阅/泛洪的少数几个组播组，
+# 其余频道收不到数据，rtp2httpd 报 "Multicast: No data received"、前端 503 Service Unavailable。
+# 关掉后桥按传统泛洪转发，代价是 LAN2 口会收到 VLAN 3900 上全部组播（仅 IPTV 口，可接受）。
+if [ -n "$(uci -q get network.br_iptv)" ]; then
+    uci -q set network.br_iptv.igmp_snooping='0'
+    uci -q commit network
+fi
+
 # 1.1 默认全开启 Firewall4 硬件流卸载、FullCone NAT 与原生 mtu_fix
 uci -q batch <<'UCIEOF'
 set firewall.@defaults[0].flow_offloading='1'
